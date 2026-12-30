@@ -1,4 +1,0 @@
-Workspace {
-    members: [".", "vendor/html"]
-    toolchain: "0.0.27"
-}
