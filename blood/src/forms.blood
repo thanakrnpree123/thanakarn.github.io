@@ -1,0 +1,230 @@
+/// The two forms, their values and the checks a value passes before a pipeline sees it.
+/// Pure: nothing here reads a clock, a socket or a file.
+namespace portal
+
+pub const HOME: str = "PLATFORM"
+pub const TEMPLATE: str = "starter-template"
+priv const MAX_NAME: u64 = 64
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Kind {
+    Project
+    Repo
+}
+
+/// `"repo"` is the repository form; anything else is the project form, the page's default.
+pub fn Kind.parse(text: str) -> Kind { if text == "repo" { .Repo } else { .Project } }
+
+pub fn Kind.slug(k: Kind) -> str {
+    match k { .Project => "project", .Repo => "repo" }
+}
+
+pub fn Kind.noun(k: Kind) -> str {
+    match k { .Project => "Project", .Repo => "Repository" }
+}
+
+pub fn Kind.pipeline(k: Kind) -> str {
+    match k { .Project => "create-project", .Repo => "create-repo" }
+}
+
+pub fn Kind.pipeline_id(k: Kind) -> u64 {
+    match k { .Project => 1, .Repo => 2 }
+}
+
+/// The pipeline's parameter names, in the order the form shows them.
+pub fn Kind.fields(k: Kind) -> Vec<str> {
+    match k {
+        .Project => ["name", "description", "members"],
+        .Repo => ["project", "name", "template"],
+    }
+}
+
+pub fn label(field: str) -> str {
+    match field {
+        "name" => "ชื่อ",
+        "description" => "คำอธิบาย",
+        "members" => "Contributors",
+        "project" => "Project",
+        _ => "Template",
+    }
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Values {
+    pub name: str = ""
+    pub description: str = ""
+    pub members: str = ""
+    pub project: str = ""
+    pub template: str = ""
+}
+
+pub fn Values.get(v: Values, field: str) -> str {
+    match field {
+        "name" => v.name.clone(),
+        "description" => v.description.clone(),
+        "members" => v.members.clone(),
+        "project" => v.project.clone(),
+        _ => v.template.clone(),
+    }
+}
+
+/// Only `kind`'s own fields, trimmed, with members as one comma-separated list without repeats.
+pub fn Values.normalized(v: Values, kind: Kind) -> Values {
+    match kind {
+        .Project => Values {
+            name: v.name.trim(),
+            description: v.description.trim(),
+            members: std.text.join(split_members(v.members), ","),
+        },
+        .Repo => Values { name: v.name.trim(), project: v.project.trim(), template: v.template.trim() },
+    }
+}
+
+/// Whether nothing the person typed is in the form (the template is preselected).
+pub fn Values.is_blank(v: Values) -> bool {
+    v.name == "" && v.description == "" && v.members == "" && v.project == ""
+}
+
+/// What a passed plan is remembered by: equal keys mean the pipeline would get equal values.
+pub fn Values.key(v: Values, kind: Kind) -> str {
+    let n = v.normalized(kind)
+    let parts: Vec<str> = [kind.slug()]
+    for field in kind.fields() { parts.push(n.get(field)) }
+    std.json.encode(parts)
+}
+
+pub fn split_members(text: str) -> Vec<str> {
+    let spaced = text.replace(",", " ").replace(";", " ")
+    let out: Vec<str> = []
+    for word in std.text.split_whitespace(spaced) {
+        let member = std.text.ascii_lower_str(word)
+        if !out.contains(member) { out.push(member) }
+    }
+    out
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Problem {
+    pub field: str
+    pub message: str
+}
+
+/// Every problem in `v`. `projects` and `repos` are the names already taken.
+pub fn problems(kind: Kind, v: Values, projects: Vec<str>, repos: Vec<str>) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    match kind {
+        .Project => {
+            let message = name_problem(v.name, kind)
+            if message == "" && taken(projects, v.name) { message = "มี project ชื่อนี้แล้ว" }
+            add_problem(mut out, "name", message)
+            add_problem(mut out, "description", description_problem(v.description))
+            add_problem(mut out, "members", members_problem(v.members))
+        }
+        .Repo => {
+            if v.project == "" { add_problem(mut out, "project", "เลือก project ก่อน") }
+            let message = name_problem(v.name, kind)
+            if message == "" && taken(repos, v.name) { message = "มี repository ชื่อนี้ใน ${v.project} แล้ว" }
+            add_problem(mut out, "name", message)
+            if v.template != TEMPLATE { add_problem(mut out, "template", "เลือก template ก่อน") }
+        }
+    }
+    out
+}
+
+priv fn add_problem(mut out: Vec<Problem>, field: str, message: str) {
+    if message != "" { out.push(Problem { field: field.clone(), message: message.clone() }) }
+}
+
+priv fn taken(names: Vec<str>, name: str) -> bool {
+    let wanted = std.text.lower(name)
+    for n in names {
+        if std.text.lower(n) == wanted { return true }
+    }
+    false
+}
+
+// https://learn.microsoft.com/azure/devops/organizations/settings/naming-restrictions
+priv fn name_problem(name: str, kind: Kind) -> str {
+    if name == "" { return "กรอกชื่อก่อน" }
+    let banned: str = match kind {
+        .Project => "\\/:*?\"'<>;#$${},+=[]|",
+        .Repo => "\\/:*?\"<>;#$${},+=[]|",
+    }
+    let bad: Vec<str> = []
+    let i: u64 = 0
+    while i < banned.len() {
+        let mark = banned[i..i + 1]
+        if name.contains(mark) { bad.push(mark.clone()) }
+        i += 1
+    }
+    if bad.len() > 0 { return "ใช้ ${std.text.join(bad, " ")} ในชื่อไม่ได้" }
+    let length: u64 = 0
+    for c in name.chars() {
+        let code: u32 = c
+        // Outside the basic plane is two UTF-16 units there, which Azure DevOps refuses in a name.
+        if code < 0x20 || (code >= 0x7f && code <= 0x9f) || code > 0xffff {
+            return "ใช้ emoji หรืออักขระควบคุมในชื่อไม่ได้"
+        }
+        length += 1
+    }
+    if length > MAX_NAME { return "ชื่อยาวเกิน $MAX_NAME ตัวอักษร" }
+    if name.starts_with("_") || name.starts_with(".") || name.starts_with("-") {
+        return "ชื่อขึ้นต้นด้วย ${name[0..1]} ไม่ได้"
+    }
+    if name.ends_with(".") { return "ชื่อลงท้ายด้วยจุดไม่ได้" }
+    if reserved(name, kind) { return "ชื่อนี้ Azure DevOps สงวนไว้" }
+    ""
+}
+
+priv fn reserved(name: str, kind: Kind) -> bool {
+    match std.text.ascii_lower_str(name) {
+        "aux" | "con" | "nul" | "prn" | "server" | "signalr" | "web" | "defaultcollection" => true,
+        "com1" | "com2" | "com3" | "com4" | "com5" | "com6" | "com7" | "com8" | "com9" | "com10" => true,
+        "lpt1" | "lpt2" | "lpt3" | "lpt4" | "lpt5" | "lpt6" | "lpt7" | "lpt8" | "lpt9" => true,
+        "app_browsers" | "app_code" | "app_data" | "app_globalresources" | "app_localresources" => kind == .Project,
+        "app_themes" | "app_webresources" | "bin" | "web.config" => kind == .Project,
+        _ => false,
+    }
+}
+
+priv fn description_problem(text: str) -> str {
+    // Azure Pipelines replaces $(NAME) in a value with that variable, secret ones included.
+    if text.contains("$$(") { return "ใช้ $$( ในคำอธิบายไม่ได้ pipeline จะแทนที่ด้วยค่าตัวแปร" }
+    // The script would read it as another option.
+    if text.starts_with("-") { return "คำอธิบายขึ้นต้นด้วย - ไม่ได้" }
+    ""
+}
+
+priv fn members_problem(text: str) -> str {
+    let wrong: Vec<str> = []
+    for m in split_members(text) {
+        if m.contains("$$(") || m.starts_with("-") || !(is_guid(m) || is_email(m)) { wrong.push(m.clone()) }
+    }
+    if wrong.len() == 0 { return "" }
+    "ไม่ใช่อีเมลหรือ object id: ${std.text.join(wrong, ", ")}"
+}
+
+priv fn is_guid(text: str) -> bool {
+    if text.len() != 36 { return false }
+    for i in 0..36 {
+        let c = text.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_email(text: str) -> bool {
+    let parts = text.split("@")
+    if parts.len() != 2 || parts[0] == "" { return false }
+    let domain = parts[1].clone()
+    let i: u64 = 1
+    while i + 1 < domain.len() {
+        if domain.byte(i) == '.' { return true }
+        i += 1
+    }
+    false
+}

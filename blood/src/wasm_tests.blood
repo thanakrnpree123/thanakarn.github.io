@@ -1,0 +1,130 @@
+/// The whole way through, by the same calls the browser makes.
+namespace portal
+
+priv const FORM: str = r#"{"name":"finance","members":"A@example.com"}"#
+
+priv fn ask(op: u32, runs: Vec<SimRun>, now_ms: u64, id: u64) -> str {
+    answer(op, std.json.encode(Ask { runs: runs.clone(), now_ms, id, log: 1 })) catch { _ => { return "refused" } }
+}
+
+priv fn started(runs: Vec<SimRun>, now_ms: u64, kind: str, body: str) -> SimRun fails { std.json.Bad, NotFound } {
+    std.json.decode<SimRun>(answer(START, std.json.encode(Ask { runs: runs.clone(), now_ms, kind: kind.clone(), body: body.clone() }))?)?
+}
+
+/// The page's state for run `id`, built from the stand-in's answers as the browser builds it.
+priv fn tab_json(runs: Vec<SimRun>, now_ms: u64, id: u64, values: str) -> str {
+    let build = ask(BUILD, runs, now_ms, id)
+    let timeline = ask(TIMELINE, runs, now_ms, id)
+    let lines = std.json.decode<LogLines>(ask(LOG, runs, now_ms, id)) ?? LogLines { value: [] }
+    "{\"kind\":\"project\",\"demo\":true,\"connected\":true,\"values\":$values,\"projects\":[\"PLATFORM\"],\"run\":{\"id\":$id,\"build\":$build,\"timeline\":$timeline,\"plan_log\":${std.json.encode(lines.value)}}}"
+}
+
+priv fn seen(tab: str) -> View fails { std.json.Bad, NotFound } { std.json.decode<View>(answer(VIEW, tab)?)? }
+
+priv fn ordered(tab: str, apply: bool) -> Ticket fails { std.json.Bad, NotFound } {
+    std.json.decode<Ticket>(answer(TICKET, "{\"tab\":$tab,\"apply\":$apply}")?)?
+}
+
+priv fn request(name: str) -> str { "{\"templateParameters\":{\"name\":\"$name\",\"members\":\"a@example.com\",\"apply\":\"false\"}}" }
+
+test "the page is one document that loads only its own files" {
+    let text = page().into_str()
+    assert std.text.trim_start(text).starts_with("<!DOCTYPE html>")
+    assert text.contains("id='project-name'")
+    assert text.contains("</html>")
+    assert text.contains("default-src 'none'")
+    assert !text.contains("about:invalid")
+    assert !text.contains("x-invalid")
+}
+
+test "plan, approval, create: the whole way through" {
+    let blank = "{\"kind\":\"project\",\"connected\":true,\"values\":$FORM,\"projects\":[\"PLATFORM\"]}"
+    let plan = ordered(blank, false)?
+    assert plan.problems.len() == 0
+    assert plan.body.contains("\"apply\":\"false\"")
+    assert plan.body.contains("\"members\":\"a@example.com\"")
+    assert !plan.body.contains("description")
+
+    // Creating without a plan is refused, whatever the buttons say.
+    let early = ordered(blank, true)?
+    assert early.body == ""
+    assert early.problems.len() == 1
+
+    let runs: Vec<SimRun> = []
+    let first = started(runs, 0, "project", plan.body)?
+    assert first.id == 1001
+    runs.push(first)
+    let running = seen(tab_json(runs, 0, 1001, FORM))?
+    assert running.active
+    assert !running.can_plan
+    assert !running.can_apply
+
+    let planned = seen(tab_json(runs, 3_000, 1001, FORM))?
+    assert !planned.active
+    assert planned.can_apply
+    assert planned.html.contains("NEW to the organization")
+    let edited = seen(tab_json(runs, 3_000, 1001, FORM.replace("finance", "other")))?
+    assert !edited.can_apply
+    assert edited.can_plan
+
+    let apply = ordered(tab_json(runs, 3_000, 1001, FORM), true)?
+    assert apply.body.contains("\"apply\":\"true\"")
+    assert apply.confirm.contains("finance")
+    let second = started(runs, 3_000, "project", apply.body)?
+    assert second.id == 1002
+    runs.push(second)
+    assert seen(tab_json(runs, 7_000, 1002, FORM))?.badge == "รออนุมัติ"
+    assert !ask(PROJECTS, runs, 7_000, 0).contains("finance")
+    let made = seen(tab_json(runs, 14_000, 1002, FORM))?
+    assert made.badge == "สร้างเสร็จแล้ว"
+    assert !made.can_apply
+    assert ask(PROJECTS, runs, 14_000, 0).contains("finance")
+}
+
+test "a plan that fails can't be created" {
+    let runs: Vec<SimRun> = []
+    runs.push(started(runs, 0, "project", request("will-fail"))?)
+    let v = seen(tab_json(runs, 3_000, 1001, FORM.replace("finance", "will-fail")))?
+    assert v.badge == "ไม่สำเร็จ"
+    assert !v.can_apply
+    assert v.can_plan
+    assert v.html.contains("class='bad'")
+}
+
+test "a failed run can't be created even when its plan stage passed" {
+    let runs: Vec<SimRun> = []
+    runs.push(started(runs, 0, "project", request("finance"))?)
+    let passed = tab_json(runs, 3_000, 1001, FORM)
+    let failed = passed.replace("\"status\":\"completed\",\"result\":\"succeeded\"", "\"status\":\"completed\",\"result\":\"canceled\"")
+    assert failed != passed
+    assert seen(passed)?.can_apply
+    assert !seen(failed)?.can_apply
+}
+
+test "values from a run can't add markup" {
+    let v = seen("{\"kind\":\"project\",\"connected\":true,\"run\":{\"id\":1,\"plan_log\":[\"<img src=x onerror=alert(1)>\"],\"build\":{\"id\":1,\"status\":\"completed\",\"result\":\"failed\",\"definition\":{\"id\":1},\"templateParameters\":{\"name\":\"<script>x</script>\"}}}}")?
+    assert !v.html.contains("<img")
+    assert !v.html.contains("<script")
+    assert v.html.contains("&lt;script&gt;")
+}
+
+test "an uncertain answer to a create cancels the plan before it" {
+    let runs: Vec<SimRun> = []
+    runs.push(started(runs, 0, "project", request("finance"))?)
+    let tab = tab_json(runs, 3_000, 1001, FORM)
+    assert seen(tab)?.can_apply
+    let v = seen(tab.replace("\"demo\":true", "\"demo\":true,\"notice\":{\"status\":0,\"message\":\"x\",\"posted\":true}"))?
+    assert !v.can_apply
+    assert v.html.contains("ไม่แน่ใจว่า run เริ่มไปแล้วหรือยัง")
+}
+
+test "a run of another pipeline, an unknown run and bad JSON are refused" {
+    let runs: Vec<SimRun> = []
+    runs.push(started(runs, 0, "repo", request("finance"))?)
+    let v = seen(tab_json(runs, 0, 1001, FORM))?
+    assert !v.active
+    assert v.badge == "เกิดข้อผิดพลาด"
+    assert ask(BUILD, runs, 0, 9) == "refused"
+    let unread: Option<str> = try answer(VIEW, "{")
+    assert unread.is_none()
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "portal"
+    entry: "portal.main"
+    deps: [Dep { name: "html", caps: [] }]
+    ffi: Ffi { symbols: ["portal_call"] }
+}

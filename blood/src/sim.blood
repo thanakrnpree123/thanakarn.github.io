@@ -1,0 +1,119 @@
+/// A stand-in for Azure DevOps: the few answers the page uses, worked out from the runs started so far
+/// and the time. The browser keeps the runs, so nothing here holds state and nothing real is created.
+namespace portal
+
+priv const FIRST_RUN: u64 = 1001
+priv const PLAN_MS: u64 = 3_000
+priv const APPROVED_MS: u64 = 7_000
+priv const CREATED_MS: u64 = 11_000
+
+@derive(std.Json)
+pub struct SimRun {
+    pub id: u64
+    pub kind: Kind
+    pub params: std.json.Value
+    pub started_ms: u64
+}
+
+/// The run that a request body starts.
+pub fn sim_start(runs: Vec<SimRun>, now_ms: u64, kind: Kind, params: std.json.Value) -> SimRun {
+    SimRun { id: FIRST_RUN + runs.len(), kind, params: params.clone(), started_ms: now_ms }
+}
+
+@derive(std.Json)
+pub struct Named { pub name: str }
+
+@derive(std.Json)
+pub struct NamedList { pub value: Vec<Named> }
+
+@derive(std.Json)
+pub struct LogLines { pub value: Vec<str> }
+
+/// The build as it stands `age` milliseconds after it was queued.
+pub fn sim_build(r: SimRun, age: u64) -> Build {
+    let b = Build {
+        id: r.id, status: "inProgress", result: .None,
+        definition: Definition { id: r.kind.pipeline_id() },
+        template_parameters: .Some(r.params.clone()),
+    }
+    if sim_fails(b) && age >= PLAN_MS {
+        b.status = "completed"
+        b.result = .Some("failed")
+    } else if age >= (if b.is_apply() { CREATED_MS } else { PLAN_MS }) {
+        b.status = "completed"
+        b.result = .Some("succeeded")
+    }
+    b
+}
+
+/// A name with `fail` in it shows a plan that doesn't pass.
+priv fn sim_fails(b: Build) -> bool { std.text.ascii_lower_str(b.param("name")).contains("fail") }
+
+pub fn sim_timeline(b: Build, age: u64) -> Timeline {
+    let failed = sim_fails(b)
+    let records: Vec<Record> = []
+    let plan = if age >= PLAN_MS { "completed" } else { "inProgress" }
+    records.push(sim_record("Stage", "plan", "plan", plan, failed, .None))
+    records.push(sim_record("Task", "Create it (plan)", "", plan, failed, .Some(1)))
+    if b.is_apply() && !failed {
+        let approval = if age >= APPROVED_MS { "completed" } else { "inProgress" }
+        let create = if age >= CREATED_MS { "completed" } else if age >= APPROVED_MS { "inProgress" } else { "pending" }
+        records.push(sim_record("Checkpoint.Approval", "Approval", "", approval, false, .None))
+        records.push(sim_record("Stage", "apply", "apply", create, false, .None))
+        if create != "pending" { records.push(sim_record("Task", "Create it (apply)", "", create, false, .Some(2))) }
+    }
+    Timeline { records }
+}
+
+priv fn sim_record(kind: str, name: str, id: str, state: str, failed: bool, log: Option<u64>) -> Record {
+    let ended = state == "completed"
+    Record {
+        kind: kind.clone(), name: .Some(name.clone()), identifier: .Some(id.clone()), state: .Some(state.clone()),
+        result: if !ended { .None } else if failed { .Some("failed") } else { .Some("succeeded") },
+        start_time: if state == "pending" { .None } else { .Some("2026-01-01T00:00:00Z") },
+        log: match log { .Some(n) => .Some(LogRef { id: n }), .None => .None },
+    }
+}
+
+pub fn sim_log(r: SimRun, id: u64) -> LogLines {
+    let b = sim_build(r, 0)
+    let v = b.values(r.kind)
+    let lines: Vec<str> = ["##[section]Starting", "[command]/usr/bin/bash run.sh"]
+    if sim_fails(b) {
+        lines.push("✗ ชื่อ ${v.name} มีคำว่า fail แผนจำลองนี้จึงไม่ผ่าน")
+    } else if id == 1 {
+        lines.push("Plan (simulated)")
+        for field in r.kind.fields() {
+            let value = v.get(field)
+            if value != "" { lines.push("  ${label(field)}: $value") }
+        }
+        for m in split_members(v.members) { lines.push("  ! $m is NEW to the organization") }
+        lines.push("Nothing was created.")
+    } else {
+        lines.push("✓ Created ${v.name} (simulated)")
+        lines.push("✓ Advanced Security on")
+        lines.push("✓ Permissions checked")
+    }
+    lines.push("##[section]Finishing")
+    LogLines { value: lines }
+}
+
+/// The projects there are at `now_ms`: two to begin with, and those the runs have created.
+pub fn sim_projects(runs: Vec<SimRun>, now_ms: u64) -> NamedList { NamedList { value: sim_created(runs, now_ms, .Project, "") } }
+
+pub fn sim_repos(runs: Vec<SimRun>, now_ms: u64, project: str) -> NamedList {
+    NamedList { value: sim_created(runs, now_ms, .Repo, project) }
+}
+
+priv fn sim_created(runs: Vec<SimRun>, now_ms: u64, kind: Kind, project: str) -> Vec<Named> {
+    let out: Vec<Named> = match kind {
+        .Project => [Named { name: "PLATFORM" }, Named { name: "starter-template" }],
+        .Repo => [Named { name: "$project-existing" }],
+    }
+    for r in runs {
+        let b = sim_build(r, now_ms - r.started_ms)
+        if r.kind != kind || !b.is_apply() || !succeeded(b.result) { continue }
+        if kind == .Project || b.param("project") == project { out.push(Named { name: b.param("name") }) }
+    }
+    out
+}

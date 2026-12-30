@@ -1,0 +1,75 @@
+/// The two ways in: `portal_call`, which the browser calls with JSON, and `main`, which prints the page
+/// when the site is built. Nothing here keeps state between calls.
+namespace portal
+
+priv const VIEW: u32 = 0
+priv const TICKET: u32 = 1
+priv const PROJECTS: u32 = 2
+priv const REPOS: u32 = 3
+priv const START: u32 = 4
+priv const BUILD: u32 = 5
+priv const TIMELINE: u32 = 6
+priv const LOG: u32 = 7
+/// The answer to a request that can't be read, or about a run there isn't.
+priv const REFUSED: u32 = 0xffff_ffff
+
+/// A question for the stand-in: the runs so far, the time, and what the question is about.
+@derive(std.Json)
+pub struct Ask {
+    pub runs: Vec<SimRun> = []
+    pub now_ms: u64 = 0
+    pub id: u64 = 0
+    pub log: u64 = 0
+    pub kind: str = ""
+    pub project: str = ""
+    pub body: str = ""
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct QueueRequest { template_parameters: std.json.Value }
+
+pub struct NotFound {}
+
+pub fn answer(op: u32, text: str) -> str fails { std.json.Bad, NotFound } {
+    if op == VIEW { return std.json.encode(view(std.json.decode<Tab>(text)?)) }
+    if op == TICKET { return std.json.encode(ticket(std.json.decode<Order>(text)?)) }
+    let ask = std.json.decode<Ask>(text)?
+    if op == PROJECTS { return std.json.encode(sim_projects(ask.runs, ask.now_ms)) }
+    if op == REPOS { return std.json.encode(sim_repos(ask.runs, ask.now_ms, ask.project)) }
+    if op == START {
+        let request = std.json.decode<QueueRequest>(ask.body)?
+        return std.json.encode(sim_start(ask.runs, ask.now_ms, Kind.parse(ask.kind), request.template_parameters))
+    }
+    for run in ask.runs {
+        if run.id != ask.id { continue }
+        let age = if ask.now_ms > run.started_ms { ask.now_ms - run.started_ms } else { 0u64 }
+        let build = sim_build(run, age)
+        if op == BUILD { return std.json.encode(build) }
+        if op == TIMELINE { return std.json.encode(sim_timeline(build, age)) }
+        if op == LOG { return std.json.encode(sim_log(run, ask.log)) }
+    }
+    fail NotFound {}
+}
+
+/// Writes the answer to `out` and returns its length. A longer answer than `out` isn't written: call
+/// again with that much room.
+@export("portal_call")
+pub fn portal_call(op: u32, input: [u8], mut out: [u8]) -> u32 {
+    let text = std.text.from_utf8_lossy(input)
+    let said = answer(op, text) catch { _ => { return REFUSED } }
+    let bytes = std.bytes.of_str(said)
+    if bytes.len() <= out.len() {
+        for i in 0..bytes.len() { out[i] = bytes[i] }
+    }
+    bytes.len().to_u32()
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            std.sys.Stdio.write_out(std.text.trim_start(page().into_str()))?
+            0
+        } catch { _ => 1 }
+    }
+}

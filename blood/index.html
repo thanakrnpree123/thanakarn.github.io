@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="th" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="เดโมหน้าสร้าง Project และ Repository ที่เขียนด้วยภาษา Blood และทำงานในเบราว์เซอร์ด้วย WebAssembly">
+<title>เดโม Blood · สร้าง project / repository</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<svg class="defs" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2m6 6V2m3 6v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></symbol>
+<symbol id="i-project" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8a2 2 0 0 1-1.6-.8L9.6 3.8A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></symbol>
+<symbol id="i-repo" viewBox="0 0 24 24"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
+<symbol id="i-guide" viewBox="0 0 24 24"><path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+<symbol id="i-plan" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8.5 14.5l2.5 2.5 4.5-5"/></symbol>
+<symbol id="i-approval" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m0-11 2 2 4-4"/></symbol>
+<symbol id="i-create" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+<symbol id="i-done" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+<symbol id="i-failed" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</defs></svg>
+<header><div class="bar row">
+<div class="brand row"><span class="glyph"><svg class='icon' aria-hidden='true'><use href='#i-create'/></svg></span>Blood Portal</div>
+<span class="portal">เดโม</span>
+<button id="help" class="plain" type="button" aria-haspopup="dialog" aria-label="คู่มือการใช้งาน"><svg class='icon' aria-hidden='true'><use href='#i-guide'/></svg><span>คู่มือการใช้งาน</span></button>
+<button id="theme" class="plain" type="button" aria-pressed="true" aria-label="โหมดมืด" title="สลับโหมดมืด"><span class="row sun"><svg class='icon' aria-hidden='true'><use href='#i-sun'/></svg></span><span class="row moon"><svg class='icon' aria-hidden='true'><use href='#i-moon'/></svg></span></button>
+</div></header>
+<main>
+<div class="title row"><div><h1>สร้าง Project หรือ Repository</h1><p>ตรวจแผนให้ผ่านก่อน จึงจะสร้างจริงได้</p></div>
+<div class="row" id="accountBar"><span class="badge" id="connState" role="status">ยังไม่ได้เชื่อมต่อ</span><button id="disconnect" class="plain" type="button" hidden>ออก</button></div></div>
+<section id="connect" class="panel" aria-labelledby="connectTitle">
+<div><h2 id="connectTitle">ลองใช้งานด้วยโหมดจำลอง</h2>
+<p id="privacy">ทุกอย่างทำงานในเบราว์เซอร์นี้ ไม่ต่อ Azure DevOps จริง ไม่ขอ Token และไม่สร้างอะไรจริง</p></div>
+<form id="connectForm" novalidate>
+<button id="demoBtn" class="primary">เริ่มโหมดจำลอง</button>
+</form>
+<div id="connectErr" class="err" role="alert"></div>
+</section>
+<div class="cols">
+<section class="panel" aria-label="ข้อมูลสำหรับสร้าง">
+<div class="tabs" role="tablist" aria-label="เลือกสิ่งที่ต้องการสร้าง">
+<button type="button" role="tab" id="tab-project" aria-controls="form" data-kind="project"><svg class='icon' aria-hidden='true'><use href='#i-project'/></svg>สร้าง Project</button>
+<button type="button" role="tab" id="tab-repo" aria-controls="form" data-kind="repo"><svg class='icon' aria-hidden='true'><use href='#i-repo'/></svg>สร้าง Repository</button>
+</div>
+<form id="form" role="tabpanel" novalidate autocomplete="off">
+<fieldset id="fields"><div data-form='project'><div class='field'><label for='project-name'>ชื่อ Project <b aria-hidden='true'>*</b></label><input id='project-name' spellcheck='false' aria-describedby='project-name-err'><div class='err' id='project-name-err'></div><div class='hint' data-address></div></div><div class='field'><label for='project-description'>คำอธิบาย <span>(ไม่บังคับ)</span></label><input id='project-description' spellcheck='false' aria-describedby='project-description-err'><div class='err' id='project-description-err'></div></div><div class='field'><label for='project-members'>สมาชิกกลุ่ม Contributors <span>(ไม่บังคับ)</span></label><textarea id='project-members' rows='2' spellcheck='false' placeholder='name@example.com' aria-describedby='project-members-err'></textarea><div class='err' id='project-members-err'></div><div class='hint'>ใส่อีเมลหรือ Object ID ของกลุ่ม Entra คั่นด้วยจุลภาคหรือขึ้นบรรทัดใหม่<br>สมาชิกใหม่ขององค์กรอาจใช้ License เพิ่ม</div></div></div><div data-form='repo'><div class='field'><label for='repo-project'>Project <b aria-hidden='true'>*</b></label><select id='repo-project' aria-describedby='repo-project-err'><option value=''>เลือก Project</option></select><div class='err' id='repo-project-err'></div></div><div class='field'><label for='repo-name'>ชื่อ Repository <b aria-hidden='true'>*</b></label><input id='repo-name' spellcheck='false' aria-describedby='repo-name-err'><div class='err' id='repo-name-err'></div><div class='hint' data-address></div></div><div class='field'><label for='repo-template'>Template <b aria-hidden='true'>*</b></label><select id='repo-template' aria-describedby='repo-template-err'><option value='starter-template'>starter-template</option></select><div class='err' id='repo-template-err'></div><div class='hint'>ระบบจะตั้งค่า Security Pipeline และรอผลสแกนครั้งแรก ซึ่งอาจใช้เวลาถึง 40 นาที</div></div></div></fieldset>
+<div class="actions"><button id="planBtn" disabled><svg class='icon' aria-hidden='true'><use href='#i-plan'/></svg>ตรวจแผน</button><button id="applyBtn" type="button" disabled><span class="row shut"><svg class='icon' aria-hidden='true'><use href='#i-lock'/></svg></span><span class="row open"><svg class='icon' aria-hidden='true'><use href='#i-create'/></svg></span>สร้างจริง</button></div>
+<div class="hint" id="why" role="status"></div>
+</form>
+</section>
+<section class="panel" aria-labelledby="statusTitle"><div class="status">
+<div class="row status-title"><h2 id="statusTitle">สถานะการทำงาน</h2><span class="badge" id="runState" role="status"></span></div>
+<div id="run"></div>
+</div></section>
+</div>
+<p class="made">ตรวจฟอร์ม คุมขั้นตอน และสร้างหน้านี้ด้วยภาษา Blood ที่คอมไพล์เป็น WebAssembly · <a href="https://github.com/thanakrnpree123/thanakarn.github.io/tree/master/blood/src">ดูโค้ด</a></p>
+</main>
+<dialog id="guide" aria-labelledby="guideTitle">
+<h2 id="guideTitle">คู่มือการใช้งาน</h2>
+<h3>1. กด “เริ่มโหมดจำลอง”</h3>
+<p>Azure DevOps ที่เห็นเป็นของจำลองทั้งหมด ลองตั้งชื่อที่มีคำว่า fail เพื่อดูแผนที่ไม่ผ่าน</p>
+<h3>2. กรอกข้อมูลแล้วกด “ตรวจแผน”</h3>
+<p>อ่านผลในส่วนสถานะการทำงาน ขั้นตอนนี้ยังไม่สร้างอะไร</p>
+<h3>3. ตรวจข้อมูลแล้วกด “สร้างจริง”</h3>
+<p>หากแก้ข้อมูลต้องตรวจแผนอีกครั้ง เมื่อยืนยันแล้ว ระบบจำลองจะตรวจซ้ำ รออนุมัติครู่หนึ่ง แล้วแสดงผลการสร้าง</p>
+<div class="actions"><button type="button" id="closeGuide" class="primary">ปิดคู่มือ</button></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirmTitle">
+<div id="confirmBody"></div>
+<div class="actions"><button type="button" id="confirmNo">ยกเลิก</button><button type="button" id="confirmYes" class="primary">ส่งคำขอสร้าง</button></div>
+</dialog>
+</body>
+</html>
